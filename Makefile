@@ -24,3 +24,5 @@ install:
 	cargo run -- completions bash > "$(PREFIX)/share/bash-completion/completions/z2m"
 	cargo run -- completions zsh > "$(PREFIX)/share/zsh/site-functions/_z2m"
 	cargo run -- completions fish > "$(PREFIX)/share/fish/vendor_completions.d/z2m.fish"
+	mkdir -p "$(PREFIX)/share/man/man1"
+	cargo run -- manpage "$(PREFIX)/share/man/man1"

@@ -7,6 +7,8 @@ description = "A CLI for interacting with Zigbee2MQTT via its WebSocket API"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
+clap_mangen = "0.2"
 dirs = "6"
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }

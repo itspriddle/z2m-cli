@@ -46,6 +46,12 @@ enum Commands {
         /// Shell to generate completions for
         shell: Shell,
     },
+    /// Generate man pages
+    Manpage {
+        /// Output directory for man pages
+        #[arg(default_value = ".")]
+        dir: std::path::PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -218,10 +224,49 @@ async fn main() {
             Commands::Completions { shell } => {
                 clap_complete::generate(*shell, &mut Cli::command(), "z2m", &mut io::stdout());
             }
+            Commands::Manpage { dir } => generate_manpages(dir),
         },
         None => {
             Cli::parse_from(["z2m", "--help"]);
         }
+    }
+}
+
+fn generate_manpages(dir: &std::path::Path) {
+    let cmd = Cli::command();
+    generate_manpage_recursive(&cmd, dir);
+    println!("Man pages generated in {}", dir.display());
+}
+
+fn generate_manpage_recursive(cmd: &clap::Command, dir: &std::path::Path) {
+    let man = clap_mangen::Man::new(cmd.clone());
+    let name = cmd
+        .get_display_name()
+        .unwrap_or_else(|| cmd.get_name())
+        .replace(' ', "-");
+    let path = dir.join(format!("{name}.1"));
+    let mut file = match std::fs::File::create(&path) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("Failed to create {}: {e}", path.display());
+            return;
+        }
+    };
+    if let Err(e) = man.render(&mut file) {
+        eprintln!("Failed to write {}: {e}", path.display());
+    }
+    for subcmd in cmd.get_subcommands() {
+        if subcmd.get_name() == "help" {
+            continue;
+        }
+        let mut subcmd = subcmd.clone();
+        let display_name = format!(
+            "{} {}",
+            cmd.get_display_name().unwrap_or_else(|| cmd.get_name()),
+            subcmd.get_name()
+        );
+        subcmd = subcmd.display_name(display_name);
+        generate_manpage_recursive(&subcmd, dir);
     }
 }
 
