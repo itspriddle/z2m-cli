@@ -185,9 +185,7 @@ async fn main() {
             },
             Commands::Scene { command } => match command {
                 SceneCommands::List { entity } => scene_list(entity).await,
-                SceneCommands::Show { entity, scene_id } => {
-                    println!("scene show {entity} {scene_id} not yet implemented")
-                }
+                SceneCommands::Show { entity, scene_id } => scene_show(entity, *scene_id).await,
                 SceneCommands::Run { entity, scene_id } => {
                     println!("scene run {entity} {scene_id} not yet implemented")
                 }
@@ -449,6 +447,63 @@ async fn scene_list(entity: &str) {
                 }
                 println!("Scenes for device '{}':", device.friendly_name);
                 println!("{}", Table::new(&scenes));
+                return;
+            }
+
+            eprintln!("Entity not found: {entity}");
+        }
+        Err(e) => {
+            eprintln!("Connection failed: {e}");
+        }
+    }
+}
+
+async fn scene_show(entity: &str, scene_id: u32) {
+    let config = match config::load_config() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error loading config: {e}");
+            return;
+        }
+    };
+
+    match client::Z2mClient::connect(&config).await {
+        Ok(z2m) => {
+            // Try as group first
+            if let Some(group) = find_group(&z2m.retained, entity) {
+                match group.scenes.iter().find(|s| s.id == scene_id) {
+                    Some(scene) => {
+                        println!("Scene: {}", scene.name);
+                        println!("ID: {}", scene.id);
+                        println!("Entity: {} (group, ID {})", group.friendly_name, group.id);
+                    }
+                    None => {
+                        eprintln!(
+                            "Scene {scene_id} not found in group '{}'.",
+                            group.friendly_name
+                        );
+                    }
+                }
+                return;
+            }
+
+            // Then try as device
+            if let Some(device) = find_device(&z2m.retained, entity) {
+                for (endpoint_id, ep) in &device.endpoints {
+                    if let Some(scene) = ep.scenes.iter().find(|s| s.id == scene_id) {
+                        println!("Scene: {}", scene.name);
+                        println!("ID: {}", scene.id);
+                        println!(
+                            "Entity: {} (device, endpoint {})",
+                            device.friendly_name, endpoint_id
+                        );
+                        return;
+                    }
+                }
+                eprintln!(
+                    "Scene {scene_id} not found on device '{}'.",
+                    device.friendly_name
+                );
                 return;
             }
 
