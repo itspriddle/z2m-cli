@@ -1,5 +1,6 @@
 mod client;
 mod config;
+mod models;
 
 use clap::{Parser, Subcommand};
 
@@ -163,20 +164,12 @@ async fn auth_status() {
     println!("Connecting...");
     match client::Z2mClient::connect(&config).await {
         Ok(mut z2m) => {
-            if let Some(state) = &z2m.retained.bridge_state
-                && let Some(s) = state.get("state").and_then(|v| v.as_str())
-            {
-                println!("Bridge state: {s}");
+            if let Some(state) = &z2m.retained.bridge_state {
+                println!("Bridge state: {}", state.state);
             }
             if let Some(info) = &z2m.retained.bridge_info {
-                if let Some(version) = info.get("version").and_then(|v| v.as_str()) {
-                    println!("Version: {version}");
-                }
-                if let Some(coordinator) = info.get("coordinator")
-                    && let Some(coord_type) = coordinator.get("type").and_then(|v| v.as_str())
-                {
-                    println!("Coordinator: {coord_type}");
-                }
+                println!("Version: {}", info.version);
+                println!("Coordinator: {}", info.coordinator.coordinator_type);
             }
 
             // Verify connectivity with a health check request

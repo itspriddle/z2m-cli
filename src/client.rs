@@ -8,6 +8,7 @@ use thiserror::Error;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::config::Config;
+use crate::models::{BridgeInfo, BridgeState, Device, Group};
 
 /// Errors specific to the Z2M WebSocket client.
 #[derive(Debug, Error)]
@@ -30,10 +31,10 @@ pub struct WsMessage {
 /// Retained state received from Z2M on initial connection.
 #[derive(Debug, Default)]
 pub struct RetainedState {
-    pub devices: Option<Value>,
-    pub groups: Option<Value>,
-    pub bridge_info: Option<Value>,
-    pub bridge_state: Option<Value>,
+    pub devices: Vec<Device>,
+    pub groups: Vec<Group>,
+    pub bridge_info: Option<BridgeInfo>,
+    pub bridge_state: Option<BridgeState>,
     pub other: HashMap<String, Value>,
 }
 
@@ -188,10 +189,26 @@ fn build_url(config: &Config) -> String {
 
 fn store_retained(state: &mut RetainedState, msg: &WsMessage) {
     match msg.topic.as_str() {
-        "bridge/devices" => state.devices = Some(msg.payload.clone()),
-        "bridge/groups" => state.groups = Some(msg.payload.clone()),
-        "bridge/info" => state.bridge_info = Some(msg.payload.clone()),
-        "bridge/state" => state.bridge_state = Some(msg.payload.clone()),
+        "bridge/devices" => {
+            if let Ok(devices) = serde_json::from_value(msg.payload.clone()) {
+                state.devices = devices;
+            }
+        }
+        "bridge/groups" => {
+            if let Ok(groups) = serde_json::from_value(msg.payload.clone()) {
+                state.groups = groups;
+            }
+        }
+        "bridge/info" => {
+            if let Ok(info) = serde_json::from_value(msg.payload.clone()) {
+                state.bridge_info = Some(info);
+            }
+        }
+        "bridge/state" => {
+            if let Ok(bs) = serde_json::from_value(msg.payload.clone()) {
+                state.bridge_state = Some(bs);
+            }
+        }
         topic => {
             state.other.insert(topic.to_string(), msg.payload.clone());
         }
@@ -263,12 +280,23 @@ mod tests {
         let mut state = RetainedState::default();
         let msg = WsMessage {
             topic: "bridge/devices".to_string(),
-            payload: serde_json::json!([{"ieee_address": "0x00"}]),
+            payload: serde_json::json!([{
+                "ieee_address": "0x00",
+                "type": "Router",
+                "network_address": 1,
+                "supported": true,
+                "friendly_name": "Test",
+                "disabled": false,
+                "interviewing": false,
+                "interview_completed": true,
+                "endpoints": {}
+            }]),
             transaction: None,
         };
         store_retained(&mut state, &msg);
-        assert!(state.devices.is_some());
-        assert!(state.groups.is_none());
+        assert_eq!(state.devices.len(), 1);
+        assert_eq!(state.devices[0].ieee_address, "0x00");
+        assert!(state.groups.is_empty());
     }
 
     #[test]
@@ -276,11 +304,12 @@ mod tests {
         let mut state = RetainedState::default();
         let msg = WsMessage {
             topic: "bridge/groups".to_string(),
-            payload: serde_json::json!([{"id": 1, "friendly_name": "Living Room"}]),
+            payload: serde_json::json!([{"id": 1, "friendly_name": "Living Room", "scenes": [], "members": []}]),
             transaction: None,
         };
         store_retained(&mut state, &msg);
-        assert!(state.groups.is_some());
+        assert_eq!(state.groups.len(), 1);
+        assert_eq!(state.groups[0].friendly_name, "Living Room");
     }
 
     #[test]
@@ -288,11 +317,20 @@ mod tests {
         let mut state = RetainedState::default();
         let msg = WsMessage {
             topic: "bridge/info".to_string(),
-            payload: serde_json::json!({"version": "1.40.0"}),
+            payload: serde_json::json!({
+                "version": "1.40.0",
+                "coordinator": {"ieee_address": "0x00", "type": "zStack", "meta": {}},
+                "log_level": "info",
+                "permit_join": false,
+                "restart_required": false,
+                "config": {},
+                "config_schema": {}
+            }),
             transaction: None,
         };
         store_retained(&mut state, &msg);
         assert!(state.bridge_info.is_some());
+        assert_eq!(state.bridge_info.unwrap().version, "1.40.0");
     }
 
     #[test]
@@ -305,6 +343,7 @@ mod tests {
         };
         store_retained(&mut state, &msg);
         assert!(state.bridge_state.is_some());
+        assert_eq!(state.bridge_state.unwrap().state, "online");
     }
 
     #[test]
