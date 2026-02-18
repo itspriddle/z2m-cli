@@ -5,6 +5,7 @@ mod models;
 use std::io::{self, Write};
 
 use clap::{Parser, Subcommand};
+use tabled::{Table, Tabled};
 
 /// A CLI for interacting with Zigbee2MQTT via its WebSocket API
 #[derive(Parser)]
@@ -104,6 +105,18 @@ enum DeviceCommands {
     },
 }
 
+#[derive(Tabled)]
+struct GroupRow {
+    #[tabled(rename = "ID")]
+    id: u32,
+    #[tabled(rename = "Name")]
+    name: String,
+    #[tabled(rename = "Members")]
+    members: usize,
+    #[tabled(rename = "Scenes")]
+    scenes: usize,
+}
+
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
@@ -116,7 +129,7 @@ async fn main() {
                 AuthCommands::Clear => auth_clear(),
             },
             Commands::Group { command } => match command {
-                GroupCommands::List => println!("group list not yet implemented"),
+                GroupCommands::List => group_list().await,
                 GroupCommands::Show { name_or_id } => {
                     println!("group show {name_or_id} not yet implemented")
                 }
@@ -227,6 +240,41 @@ fn auth_clear() {
         Ok(true) => println!("Configuration removed."),
         Ok(false) => println!("No configuration file found. Nothing to clear."),
         Err(e) => eprintln!("Failed to remove configuration: {e}"),
+    }
+}
+
+async fn group_list() {
+    let config = match config::load_config() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error loading config: {e}");
+            return;
+        }
+    };
+
+    match client::Z2mClient::connect(&config).await {
+        Ok(z2m) => {
+            let groups = &z2m.retained.groups;
+            if groups.is_empty() {
+                println!("No groups found.");
+                return;
+            }
+
+            let rows: Vec<GroupRow> = groups
+                .iter()
+                .map(|g| GroupRow {
+                    id: g.id,
+                    name: g.friendly_name.clone(),
+                    members: g.members.len(),
+                    scenes: g.scenes.len(),
+                })
+                .collect();
+
+            println!("{}", Table::new(&rows));
+        }
+        Err(e) => {
+            eprintln!("Connection failed: {e}");
+        }
     }
 }
 
