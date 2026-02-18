@@ -4,7 +4,8 @@ mod models;
 
 use std::io::{self, Write};
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
+use clap_complete::Shell;
 use tabled::{Table, Tabled};
 
 use crate::client::RetainedState;
@@ -39,6 +40,11 @@ enum Commands {
     Device {
         #[command(subcommand)]
         command: DeviceCommands,
+    },
+    /// Generate shell completions
+    Completions {
+        /// Shell to generate completions for
+        shell: Shell,
     },
 }
 
@@ -209,6 +215,9 @@ async fn main() {
                     device_set(name, values, json.as_deref()).await
                 }
             },
+            Commands::Completions { shell } => {
+                clap_complete::generate(*shell, &mut Cli::command(), "z2m", &mut io::stdout());
+            }
         },
         None => {
             Cli::parse_from(["z2m", "--help"]);

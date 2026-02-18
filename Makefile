@@ -17,5 +17,10 @@ check:
 	cargo clippy -- -D warnings
 	cargo test
 
+PREFIX ?= /usr/local
+
 install:
 	cargo install --path .
+	cargo run -- completions bash > "$(PREFIX)/share/bash-completion/completions/z2m"
+	cargo run -- completions zsh > "$(PREFIX)/share/zsh/site-functions/_z2m"
+	cargo run -- completions fish > "$(PREFIX)/share/fish/vendor_completions.d/z2m.fish"
