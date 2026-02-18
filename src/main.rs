@@ -186,9 +186,7 @@ async fn main() {
             Commands::Scene { command } => match command {
                 SceneCommands::List { entity } => scene_list(entity).await,
                 SceneCommands::Show { entity, scene_id } => scene_show(entity, *scene_id).await,
-                SceneCommands::Run { entity, scene_id } => {
-                    println!("scene run {entity} {scene_id} not yet implemented")
-                }
+                SceneCommands::Run { entity, scene_id } => scene_run(entity, *scene_id).await,
             },
             Commands::Device { command } => match command {
                 DeviceCommands::List => println!("device list not yet implemented"),
@@ -508,6 +506,62 @@ async fn scene_show(entity: &str, scene_id: u32) {
             }
 
             eprintln!("Entity not found: {entity}");
+        }
+        Err(e) => {
+            eprintln!("Connection failed: {e}");
+        }
+    }
+}
+
+async fn scene_run(entity: &str, scene_id: u32) {
+    let config = match config::load_config() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error loading config: {e}");
+            return;
+        }
+    };
+
+    match client::Z2mClient::connect(&config).await {
+        Ok(mut z2m) => {
+            // Resolve entity and validate scene exists
+            let friendly_name;
+
+            if let Some(group) = find_group(&z2m.retained, entity) {
+                if !group.scenes.iter().any(|s| s.id == scene_id) {
+                    eprintln!(
+                        "Scene {scene_id} not found in group '{}'.",
+                        group.friendly_name
+                    );
+                    return;
+                }
+                friendly_name = group.friendly_name.clone();
+            } else if let Some(device) = find_device(&z2m.retained, entity) {
+                let has_scene = device
+                    .endpoints
+                    .values()
+                    .flat_map(|ep| &ep.scenes)
+                    .any(|s| s.id == scene_id);
+                if !has_scene {
+                    eprintln!(
+                        "Scene {scene_id} not found on device '{}'.",
+                        device.friendly_name
+                    );
+                    return;
+                }
+                friendly_name = device.friendly_name.clone();
+            } else {
+                eprintln!("Entity not found: {entity}");
+                return;
+            }
+
+            let topic = format!("{friendly_name}/set");
+            let payload = serde_json::json!({ "scene_recall": scene_id });
+
+            match z2m.request(&topic, payload).await {
+                Ok(_) => println!("Scene {scene_id} activated on '{friendly_name}'."),
+                Err(e) => eprintln!("Failed to activate scene: {e}"),
+            }
         }
         Err(e) => {
             eprintln!("Connection failed: {e}");
