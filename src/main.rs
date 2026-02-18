@@ -2,6 +2,8 @@ mod client;
 mod config;
 mod models;
 
+use std::io::{self, Write};
+
 use clap::{Parser, Subcommand};
 
 /// A CLI for interacting with Zigbee2MQTT via its WebSocket API
@@ -109,7 +111,7 @@ async fn main() {
     match &cli.command {
         Some(command) => match command {
             Commands::Auth { command } => match command {
-                AuthCommands::Setup => println!("auth setup not yet implemented"),
+                AuthCommands::Setup => auth_setup(),
                 AuthCommands::Status => auth_status().await,
                 AuthCommands::Clear => println!("auth clear not yet implemented"),
             },
@@ -142,6 +144,58 @@ async fn main() {
         },
         None => {
             Cli::parse_from(["z2m", "--help"]);
+        }
+    }
+}
+
+fn prompt(message: &str) -> String {
+    print!("{message}");
+    io::stdout().flush().unwrap();
+    let mut input = String::new();
+    io::stdin().read_line(&mut input).unwrap();
+    input.trim().to_string()
+}
+
+fn auth_setup() {
+    let default_url = "ws://localhost:8080";
+    let url_input = prompt(&format!("WebSocket URL [{default_url}]: "));
+    let url = if url_input.is_empty() {
+        default_url.to_string()
+    } else {
+        url_input
+    };
+
+    if let Err(e) = config::validate_url(&url) {
+        eprintln!("Invalid URL: {e}");
+        return;
+    }
+
+    let token_input = prompt("API token (optional, press Enter to skip): ");
+    let token = if token_input.is_empty() {
+        None
+    } else {
+        Some(token_input)
+    };
+
+    let cfg = config::Config {
+        server: config::ServerConfig {
+            url: url.clone(),
+            token: token.clone(),
+        },
+    };
+
+    match config::save_config(&cfg) {
+        Ok(()) => {
+            let path = config::config_path().unwrap();
+            println!("Configuration saved to {}", path.display());
+            println!("Server URL: {url}");
+            match &token {
+                Some(_) => println!("Token: configured"),
+                None => println!("Token: not configured"),
+            }
+        }
+        Err(e) => {
+            eprintln!("Failed to save config: {e}");
         }
     }
 }
