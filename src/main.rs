@@ -1,3 +1,5 @@
+mod config;
+
 use clap::{Parser, Subcommand};
 
 /// A CLI for interacting with Zigbee2MQTT via its WebSocket API
@@ -105,7 +107,17 @@ fn main() {
         Some(command) => match command {
             Commands::Auth { command } => match command {
                 AuthCommands::Setup => println!("auth setup not yet implemented"),
-                AuthCommands::Status => println!("auth status not yet implemented"),
+                AuthCommands::Status => match config::load_config() {
+                    Ok(config) => {
+                        println!("Server URL: {}", config.server.url);
+                        match &config.server.token {
+                            Some(_) => println!("Token: configured"),
+                            None => println!("Token: not configured"),
+                        }
+                        println!("(connection check not yet implemented)");
+                    }
+                    Err(e) => eprintln!("Error loading config: {e}"),
+                },
                 AuthCommands::Clear => println!("auth clear not yet implemented"),
             },
             Commands::Group { command } => match command {
