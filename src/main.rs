@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 use tabled::{Table, Tabled};
 
 use crate::client::RetainedState;
-use crate::models::Group;
+use crate::models::{Device, Group};
 
 /// A CLI for interacting with Zigbee2MQTT via its WebSocket API
 #[derive(Parser)]
@@ -152,6 +152,22 @@ fn find_group<'a>(retained: &'a RetainedState, name_or_id: &str) -> Option<&'a G
         .find(|g| g.friendly_name.eq_ignore_ascii_case(name_or_id))
 }
 
+fn find_device<'a>(retained: &'a RetainedState, name_or_id: &str) -> Option<&'a Device> {
+    // Try IEEE address first
+    if let Some(device) = retained
+        .devices
+        .iter()
+        .find(|d| d.ieee_address.eq_ignore_ascii_case(name_or_id))
+    {
+        return Some(device);
+    }
+    // Then try friendly name (case-insensitive)
+    retained
+        .devices
+        .iter()
+        .find(|d| d.friendly_name.eq_ignore_ascii_case(name_or_id))
+}
+
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
@@ -168,9 +184,7 @@ async fn main() {
                 GroupCommands::Show { name_or_id } => group_show(name_or_id).await,
             },
             Commands::Scene { command } => match command {
-                SceneCommands::List { entity } => {
-                    println!("scene list {entity} not yet implemented")
-                }
+                SceneCommands::List { entity } => scene_list(entity).await,
                 SceneCommands::Show { entity, scene_id } => {
                     println!("scene show {entity} {scene_id} not yet implemented")
                 }
@@ -379,6 +393,66 @@ async fn group_show(name_or_id: &str) {
                     .collect();
                 println!("{}", Table::new(&rows));
             }
+        }
+        Err(e) => {
+            eprintln!("Connection failed: {e}");
+        }
+    }
+}
+
+async fn scene_list(entity: &str) {
+    let config = match config::load_config() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error loading config: {e}");
+            return;
+        }
+    };
+
+    match client::Z2mClient::connect(&config).await {
+        Ok(z2m) => {
+            // Try as group first
+            if let Some(group) = find_group(&z2m.retained, entity) {
+                if group.scenes.is_empty() {
+                    println!("No scenes found for group '{}'.", group.friendly_name);
+                    return;
+                }
+                println!("Scenes for group '{}':", group.friendly_name);
+                let rows: Vec<SceneRow> = group
+                    .scenes
+                    .iter()
+                    .map(|s| SceneRow {
+                        id: s.id,
+                        name: s.name.clone(),
+                    })
+                    .collect();
+                println!("{}", Table::new(&rows));
+                return;
+            }
+
+            // Then try as device
+            if let Some(device) = find_device(&z2m.retained, entity) {
+                let scenes: Vec<SceneRow> = device
+                    .endpoints
+                    .iter()
+                    .flat_map(|(_, ep)| {
+                        ep.scenes.iter().map(|s| SceneRow {
+                            id: s.id,
+                            name: s.name.clone(),
+                        })
+                    })
+                    .collect();
+
+                if scenes.is_empty() {
+                    println!("No scenes found for device '{}'.", device.friendly_name);
+                    return;
+                }
+                println!("Scenes for device '{}':", device.friendly_name);
+                println!("{}", Table::new(&scenes));
+                return;
+            }
+
+            eprintln!("Entity not found: {entity}");
         }
         Err(e) => {
             eprintln!("Connection failed: {e}");
