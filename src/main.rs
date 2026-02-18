@@ -138,6 +138,20 @@ struct SceneRow {
     name: String,
 }
 
+#[derive(Tabled)]
+struct DeviceRow {
+    #[tabled(rename = "Name")]
+    name: String,
+    #[tabled(rename = "Type")]
+    device_type: String,
+    #[tabled(rename = "Vendor")]
+    vendor: String,
+    #[tabled(rename = "Model")]
+    model: String,
+    #[tabled(rename = "State")]
+    state: String,
+}
+
 fn find_group<'a>(retained: &'a RetainedState, name_or_id: &str) -> Option<&'a Group> {
     // Try numeric ID first
     if let Ok(id) = name_or_id.parse::<u32>()
@@ -189,7 +203,7 @@ async fn main() {
                 SceneCommands::Run { entity, scene_id } => scene_run(entity, *scene_id).await,
             },
             Commands::Device { command } => match command {
-                DeviceCommands::List => println!("device list not yet implemented"),
+                DeviceCommands::List => device_list().await,
                 DeviceCommands::Show { name_or_id } => {
                     println!("device show {name_or_id} not yet implemented")
                 }
@@ -562,6 +576,58 @@ async fn scene_run(entity: &str, scene_id: u32) {
                 Ok(_) => println!("Scene {scene_id} activated on '{friendly_name}'."),
                 Err(e) => eprintln!("Failed to activate scene: {e}"),
             }
+        }
+        Err(e) => {
+            eprintln!("Connection failed: {e}");
+        }
+    }
+}
+
+async fn device_list() {
+    let config = match config::load_config() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error loading config: {e}");
+            return;
+        }
+    };
+
+    match client::Z2mClient::connect(&config).await {
+        Ok(z2m) => {
+            let devices: Vec<DeviceRow> = z2m
+                .retained
+                .devices
+                .iter()
+                .filter(|d| d.device_type != "Coordinator")
+                .map(|d| {
+                    let (vendor, model) = match &d.definition {
+                        Some(def) => (def.vendor.clone(), def.model.clone()),
+                        None => ("-".to_string(), "-".to_string()),
+                    };
+                    let state = z2m
+                        .retained
+                        .other
+                        .get(&d.friendly_name)
+                        .and_then(|v| v.get("state"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("-")
+                        .to_string();
+                    DeviceRow {
+                        name: d.friendly_name.clone(),
+                        device_type: d.device_type.clone(),
+                        vendor,
+                        model,
+                        state,
+                    }
+                })
+                .collect();
+
+            if devices.is_empty() {
+                println!("No devices found.");
+                return;
+            }
+
+            println!("{}", Table::new(&devices));
         }
         Err(e) => {
             eprintln!("Connection failed: {e}");
