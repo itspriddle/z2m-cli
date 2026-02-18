@@ -7,6 +7,9 @@ use std::io::{self, Write};
 use clap::{Parser, Subcommand};
 use tabled::{Table, Tabled};
 
+use crate::client::RetainedState;
+use crate::models::Group;
+
 /// A CLI for interacting with Zigbee2MQTT via its WebSocket API
 #[derive(Parser)]
 #[command(name = "z2m", version, about)]
@@ -117,6 +120,38 @@ struct GroupRow {
     scenes: usize,
 }
 
+#[derive(Tabled)]
+struct MemberRow {
+    #[tabled(rename = "Name")]
+    name: String,
+    #[tabled(rename = "IEEE Address")]
+    ieee_address: String,
+    #[tabled(rename = "Endpoint")]
+    endpoint: u8,
+}
+
+#[derive(Tabled)]
+struct SceneRow {
+    #[tabled(rename = "ID")]
+    id: u32,
+    #[tabled(rename = "Name")]
+    name: String,
+}
+
+fn find_group<'a>(retained: &'a RetainedState, name_or_id: &str) -> Option<&'a Group> {
+    // Try numeric ID first
+    if let Ok(id) = name_or_id.parse::<u32>()
+        && let Some(group) = retained.groups.iter().find(|g| g.id == id)
+    {
+        return Some(group);
+    }
+    // Then try friendly name (case-insensitive)
+    retained
+        .groups
+        .iter()
+        .find(|g| g.friendly_name.eq_ignore_ascii_case(name_or_id))
+}
+
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
@@ -130,9 +165,7 @@ async fn main() {
             },
             Commands::Group { command } => match command {
                 GroupCommands::List => group_list().await,
-                GroupCommands::Show { name_or_id } => {
-                    println!("group show {name_or_id} not yet implemented")
-                }
+                GroupCommands::Show { name_or_id } => group_show(name_or_id).await,
             },
             Commands::Scene { command } => match command {
                 SceneCommands::List { entity } => {
@@ -271,6 +304,81 @@ async fn group_list() {
                 .collect();
 
             println!("{}", Table::new(&rows));
+        }
+        Err(e) => {
+            eprintln!("Connection failed: {e}");
+        }
+    }
+}
+
+async fn group_show(name_or_id: &str) {
+    let config = match config::load_config() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error loading config: {e}");
+            return;
+        }
+    };
+
+    match client::Z2mClient::connect(&config).await {
+        Ok(z2m) => {
+            let group = match find_group(&z2m.retained, name_or_id) {
+                Some(g) => g,
+                None => {
+                    eprintln!("Group not found: {name_or_id}");
+                    return;
+                }
+            };
+
+            println!("Name: {}", group.friendly_name);
+            println!("ID: {}", group.id);
+            if let Some(desc) = &group.description {
+                println!("Description: {desc}");
+            }
+
+            // Members table — cross-reference with devices for friendly names
+            println!();
+            if group.members.is_empty() {
+                println!("Members: none");
+            } else {
+                println!("Members:");
+                let rows: Vec<MemberRow> = group
+                    .members
+                    .iter()
+                    .map(|m| {
+                        let name = z2m
+                            .retained
+                            .devices
+                            .iter()
+                            .find(|d| d.ieee_address == m.ieee_address)
+                            .map(|d| d.friendly_name.clone())
+                            .unwrap_or_else(|| "Unknown".to_string());
+                        MemberRow {
+                            name,
+                            ieee_address: m.ieee_address.clone(),
+                            endpoint: m.endpoint,
+                        }
+                    })
+                    .collect();
+                println!("{}", Table::new(&rows));
+            }
+
+            // Scenes table
+            println!();
+            if group.scenes.is_empty() {
+                println!("Scenes: none");
+            } else {
+                println!("Scenes:");
+                let rows: Vec<SceneRow> = group
+                    .scenes
+                    .iter()
+                    .map(|s| SceneRow {
+                        id: s.id,
+                        name: s.name.clone(),
+                    })
+                    .collect();
+                println!("{}", Table::new(&rows));
+            }
         }
         Err(e) => {
             eprintln!("Connection failed: {e}");
