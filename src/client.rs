@@ -61,7 +61,7 @@ impl Z2mClient {
 
         let (ws_stream, _) = connect_async(&url)
             .await
-            .with_context(|| format!("failed to connect to {}", config.server.url))?;
+            .with_context(|| format!("failed to connect to {}", url))?;
 
         let (write, mut read) = ws_stream.split();
         let mut retained = RetainedState::default();
@@ -70,7 +70,8 @@ impl Z2mClient {
         // Z2M sends a burst of retained messages on connect, then we stop
         // consuming once we see a non-retained topic or the stream pauses.
         loop {
-            let msg = tokio::time::timeout(std::time::Duration::from_secs(5), read.next()).await;
+            let msg =
+                tokio::time::timeout(std::time::Duration::from_millis(500), read.next()).await;
 
             match msg {
                 Ok(Some(Ok(Message::Text(text)))) => {
