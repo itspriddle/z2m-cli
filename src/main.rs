@@ -1,3 +1,4 @@
+mod client;
 mod config;
 
 use clap::{Parser, Subcommand};
@@ -100,24 +101,15 @@ enum DeviceCommands {
     },
 }
 
-fn main() {
+#[tokio::main]
+async fn main() {
     let cli = Cli::parse();
 
     match &cli.command {
         Some(command) => match command {
             Commands::Auth { command } => match command {
                 AuthCommands::Setup => println!("auth setup not yet implemented"),
-                AuthCommands::Status => match config::load_config() {
-                    Ok(config) => {
-                        println!("Server URL: {}", config.server.url);
-                        match &config.server.token {
-                            Some(_) => println!("Token: configured"),
-                            None => println!("Token: not configured"),
-                        }
-                        println!("(connection check not yet implemented)");
-                    }
-                    Err(e) => eprintln!("Error loading config: {e}"),
-                },
+                AuthCommands::Status => auth_status().await,
                 AuthCommands::Clear => println!("auth clear not yet implemented"),
             },
             Commands::Group { command } => match command {
@@ -149,6 +141,57 @@ fn main() {
         },
         None => {
             Cli::parse_from(["z2m", "--help"]);
+        }
+    }
+}
+
+async fn auth_status() {
+    let config = match config::load_config() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error loading config: {e}");
+            return;
+        }
+    };
+
+    println!("Server URL: {}", config.server.url);
+    match &config.server.token {
+        Some(_) => println!("Token: configured"),
+        None => println!("Token: not configured"),
+    }
+
+    println!("Connecting...");
+    match client::Z2mClient::connect(&config).await {
+        Ok(mut z2m) => {
+            if let Some(state) = &z2m.retained.bridge_state
+                && let Some(s) = state.get("state").and_then(|v| v.as_str())
+            {
+                println!("Bridge state: {s}");
+            }
+            if let Some(info) = &z2m.retained.bridge_info {
+                if let Some(version) = info.get("version").and_then(|v| v.as_str()) {
+                    println!("Version: {version}");
+                }
+                if let Some(coordinator) = info.get("coordinator")
+                    && let Some(coord_type) = coordinator.get("type").and_then(|v| v.as_str())
+                {
+                    println!("Coordinator: {coord_type}");
+                }
+            }
+
+            // Verify connectivity with a health check request
+            match z2m
+                .request("bridge/request/health_check", serde_json::json!({}))
+                .await
+            {
+                Ok(_) => println!("Health check: ok"),
+                Err(e) => eprintln!("Health check failed: {e}"),
+            }
+
+            println!("Connected successfully.");
+        }
+        Err(e) => {
+            eprintln!("Connection failed: {e}");
         }
     }
 }
