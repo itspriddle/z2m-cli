@@ -209,12 +209,23 @@ async fn auth_status() {
         }
     };
 
+    // Check if a config file exists on disk
+    match config::config_path() {
+        Ok(path) if path.exists() => {
+            println!("Config: {}", path.display());
+        }
+        _ => {
+            println!("Config: not found (using defaults, run `z2m auth setup` to configure)");
+        }
+    }
+
     println!("Server URL: {}", config.server.url);
     match &config.server.token {
         Some(_) => println!("Token: configured"),
         None => println!("Token: not configured"),
     }
 
+    println!();
     println!("Connecting...");
     match client::Z2mClient::connect(&config).await {
         Ok(mut z2m) => {
@@ -223,10 +234,12 @@ async fn auth_status() {
             }
             if let Some(info) = &z2m.retained.bridge_info {
                 println!("Version: {}", info.version);
-                println!("Coordinator: {}", info.coordinator.coordinator_type);
+                println!(
+                    "Coordinator: {} ({})",
+                    info.coordinator.coordinator_type, info.coordinator.ieee_address
+                );
             }
 
-            // Verify connectivity with a health check request
             match z2m
                 .request("bridge/request/health_check", serde_json::json!({}))
                 .await
@@ -234,8 +247,6 @@ async fn auth_status() {
                 Ok(_) => println!("Health check: ok"),
                 Err(e) => eprintln!("Health check failed: {e}"),
             }
-
-            println!("Connected successfully.");
         }
         Err(e) => {
             eprintln!("Connection failed: {e}");
