@@ -204,9 +204,7 @@ async fn main() {
             },
             Commands::Device { command } => match command {
                 DeviceCommands::List => device_list().await,
-                DeviceCommands::Show { name_or_id } => {
-                    println!("device show {name_or_id} not yet implemented")
-                }
+                DeviceCommands::Show { name_or_id } => device_show(name_or_id).await,
                 DeviceCommands::Set { name, .. } => {
                     println!("device set {name} not yet implemented")
                 }
@@ -633,6 +631,148 @@ async fn device_list() {
             eprintln!("Connection failed: {e}");
         }
     }
+}
+
+async fn device_show(name_or_id: &str) {
+    let config = match config::load_config() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error loading config: {e}");
+            return;
+        }
+    };
+
+    match client::Z2mClient::connect(&config).await {
+        Ok(z2m) => {
+            let device = match find_device(&z2m.retained, name_or_id) {
+                Some(d) => d,
+                None => {
+                    eprintln!("Device not found: {name_or_id}");
+                    return;
+                }
+            };
+
+            // Device metadata
+            println!("Name: {}", device.friendly_name);
+            println!("IEEE Address: {}", device.ieee_address);
+            println!("Type: {}", device.device_type);
+            if let Some(def) = &device.definition {
+                println!("Vendor: {}", def.vendor);
+                println!("Model: {}", def.model);
+                println!("Description: {}", def.description);
+            }
+            if let Some(power) = &device.power_source {
+                println!("Power Source: {power}");
+            }
+            println!(
+                "Interview: {}",
+                if device.interview_completed {
+                    "complete"
+                } else if device.interviewing {
+                    "in progress"
+                } else {
+                    "not started"
+                }
+            );
+            println!("Disabled: {}", if device.disabled { "yes" } else { "no" });
+
+            // Current state from retained messages
+            if let Some(state_payload) = z2m.retained.other.get(&device.friendly_name) {
+                println!();
+                println!("State:");
+                if let Some(obj) = state_payload.as_object() {
+                    for (key, value) in obj {
+                        let display = match value {
+                            serde_json::Value::String(s) => s.clone(),
+                            serde_json::Value::Null => "null".to_string(),
+                            other => other.to_string(),
+                        };
+                        println!("  {key}: {display}");
+                    }
+                }
+            }
+
+            // Endpoint details
+            if !device.endpoints.is_empty() {
+                println!();
+                println!("Endpoints:");
+                let mut endpoint_ids: Vec<&String> = device.endpoints.keys().collect();
+                endpoint_ids.sort();
+                for ep_id in endpoint_ids {
+                    let ep = &device.endpoints[ep_id];
+                    println!("  Endpoint {ep_id}:");
+                    if !ep.clusters.input.is_empty() {
+                        println!("    Input clusters: {}", ep.clusters.input.join(", "));
+                    }
+                    if !ep.clusters.output.is_empty() {
+                        println!("    Output clusters: {}", ep.clusters.output.join(", "));
+                    }
+                    if !ep.scenes.is_empty() {
+                        let scenes: Vec<String> = ep
+                            .scenes
+                            .iter()
+                            .map(|s| format!("{} ({})", s.name, s.id))
+                            .collect();
+                        println!("    Scenes: {}", scenes.join(", "));
+                    }
+                }
+            }
+
+            // Exposes capabilities
+            if let Some(def) = &device.definition
+                && !def.exposes.is_empty()
+            {
+                println!();
+                println!("Capabilities:");
+                for expose in &def.exposes {
+                    print_expose(expose, 1);
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("Connection failed: {e}");
+        }
+    }
+}
+
+fn print_expose(expose: &serde_json::Value, indent: usize) {
+    let prefix = "  ".repeat(indent);
+    let name = expose.get("name").and_then(|v| v.as_str()).unwrap_or("-");
+    let expose_type = expose
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown");
+
+    // Composite types (e.g., "light", "switch", "climate") have nested features
+    if let Some(features) = expose.get("features").and_then(|v| v.as_array()) {
+        println!("{prefix}{name} ({expose_type}):");
+        for feature in features {
+            print_expose(feature, indent + 1);
+        }
+        return;
+    }
+
+    // Leaf expose — show name, type, and value range/values
+    let mut parts = vec![format!("{name} ({expose_type})")];
+    if let Some(min) = expose.get("value_min")
+        && let Some(max) = expose.get("value_max")
+    {
+        parts.push(format!("range: {min}..{max}"));
+    }
+    if let Some(values) = expose.get("values").and_then(|v| v.as_array()) {
+        let vals: Vec<String> = values
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+            .collect();
+        if !vals.is_empty() {
+            parts.push(format!("values: [{}]", vals.join(", ")));
+        }
+    }
+    if let Some(unit) = expose.get("unit").and_then(|v| v.as_str()) {
+        parts.push(format!("unit: {unit}"));
+    }
+
+    println!("{prefix}{}", parts.join(", "));
 }
 
 async fn auth_status() {
