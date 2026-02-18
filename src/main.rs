@@ -205,8 +205,8 @@ async fn main() {
             Commands::Device { command } => match command {
                 DeviceCommands::List => device_list().await,
                 DeviceCommands::Show { name_or_id } => device_show(name_or_id).await,
-                DeviceCommands::Set { name, .. } => {
-                    println!("device set {name} not yet implemented")
+                DeviceCommands::Set { name, values, json } => {
+                    device_set(name, values, json.as_deref()).await
                 }
             },
         },
@@ -735,6 +735,104 @@ async fn device_show(name_or_id: &str) {
     }
 }
 
+/// Parse a value string with type coercion:
+/// - ON/OFF/TOGGLE → string (device state commands)
+/// - true/false → boolean
+/// - numeric strings → number
+/// - everything else → string
+fn coerce_value(s: &str) -> serde_json::Value {
+    match s {
+        "ON" | "OFF" | "TOGGLE" => serde_json::Value::String(s.to_string()),
+        "true" => serde_json::Value::Bool(true),
+        "false" => serde_json::Value::Bool(false),
+        _ => {
+            if let Ok(n) = s.parse::<i64>() {
+                serde_json::Value::Number(n.into())
+            } else if let Ok(n) = s.parse::<f64>() {
+                serde_json::Number::from_f64(n)
+                    .map(serde_json::Value::Number)
+                    .unwrap_or_else(|| serde_json::Value::String(s.to_string()))
+            } else {
+                serde_json::Value::String(s.to_string())
+            }
+        }
+    }
+}
+
+async fn device_set(name: &str, values: &[String], json: Option<&str>) {
+    let config = match config::load_config() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error loading config: {e}");
+            return;
+        }
+    };
+
+    // Build payload from --json or key=value pairs
+    let payload = if let Some(raw) = json {
+        match serde_json::from_str::<serde_json::Value>(raw) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("Invalid JSON payload: {e}");
+                return;
+            }
+        }
+    } else {
+        if values.is_empty() {
+            eprintln!("No values provided. Use key=value pairs or --json.");
+            return;
+        }
+        let mut map = serde_json::Map::new();
+        for kv in values {
+            match kv.split_once('=') {
+                Some((key, val)) => {
+                    map.insert(key.to_string(), coerce_value(val));
+                }
+                None => {
+                    eprintln!("Invalid key=value pair: {kv}");
+                    return;
+                }
+            }
+        }
+        serde_json::Value::Object(map)
+    };
+
+    match client::Z2mClient::connect(&config).await {
+        Ok(mut z2m) => {
+            let device = match find_device(&z2m.retained, name) {
+                Some(d) => d,
+                None => {
+                    eprintln!("Device not found: {name}");
+                    return;
+                }
+            };
+
+            let friendly_name = device.friendly_name.clone();
+            let topic = format!("{friendly_name}/set");
+
+            match z2m.request(&topic, payload).await {
+                Ok(response) => {
+                    println!("Device '{friendly_name}' updated.");
+                    if let Some(obj) = response.payload.as_object() {
+                        for (key, value) in obj {
+                            let display = match value {
+                                serde_json::Value::String(s) => s.clone(),
+                                serde_json::Value::Null => "null".to_string(),
+                                other => other.to_string(),
+                            };
+                            println!("  {key}: {display}");
+                        }
+                    }
+                }
+                Err(e) => eprintln!("Failed to set device state: {e}"),
+            }
+        }
+        Err(e) => {
+            eprintln!("Connection failed: {e}");
+        }
+    }
+}
+
 fn print_expose(expose: &serde_json::Value, indent: usize) {
     let prefix = "  ".repeat(indent);
     let name = expose.get("name").and_then(|v| v.as_str()).unwrap_or("-");
@@ -773,6 +871,46 @@ fn print_expose(expose: &serde_json::Value, indent: usize) {
     }
 
     println!("{prefix}{}", parts.join(", "));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coerce_value_on_off_toggle() {
+        assert_eq!(coerce_value("ON"), serde_json::json!("ON"));
+        assert_eq!(coerce_value("OFF"), serde_json::json!("OFF"));
+        assert_eq!(coerce_value("TOGGLE"), serde_json::json!("TOGGLE"));
+    }
+
+    #[test]
+    fn coerce_value_booleans() {
+        assert_eq!(coerce_value("true"), serde_json::json!(true));
+        assert_eq!(coerce_value("false"), serde_json::json!(false));
+    }
+
+    #[test]
+    fn coerce_value_integers() {
+        assert_eq!(coerce_value("0"), serde_json::json!(0));
+        assert_eq!(coerce_value("255"), serde_json::json!(255));
+        assert_eq!(coerce_value("-1"), serde_json::json!(-1));
+    }
+
+    #[test]
+    fn coerce_value_floats() {
+        assert_eq!(coerce_value("3.14"), serde_json::json!(3.14));
+        assert_eq!(coerce_value("0.5"), serde_json::json!(0.5));
+    }
+
+    #[test]
+    fn coerce_value_strings() {
+        assert_eq!(coerce_value("red"), serde_json::json!("red"));
+        assert_eq!(
+            coerce_value("hello world"),
+            serde_json::json!("hello world")
+        );
+    }
 }
 
 async fn auth_status() {
