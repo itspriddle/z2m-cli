@@ -108,6 +108,21 @@ pub fn save_config(config: &Config) -> Result<()> {
     Ok(())
 }
 
+/// Removes the config file from disk. Returns Ok(true) if the file was removed,
+/// Ok(false) if it didn't exist.
+pub fn remove_config() -> Result<bool> {
+    let path = config_path()?;
+
+    if !path.exists() {
+        return Ok(false);
+    }
+
+    std::fs::remove_file(&path)
+        .with_context(|| format!("failed to remove config file: {}", path.display()))?;
+
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

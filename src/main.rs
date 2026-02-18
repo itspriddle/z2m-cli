@@ -113,7 +113,7 @@ async fn main() {
             Commands::Auth { command } => match command {
                 AuthCommands::Setup => auth_setup(),
                 AuthCommands::Status => auth_status().await,
-                AuthCommands::Clear => println!("auth clear not yet implemented"),
+                AuthCommands::Clear => auth_clear(),
             },
             Commands::Group { command } => match command {
                 GroupCommands::List => println!("group list not yet implemented"),
@@ -197,6 +197,36 @@ fn auth_setup() {
         Err(e) => {
             eprintln!("Failed to save config: {e}");
         }
+    }
+}
+
+fn auth_clear() {
+    // Check if config file exists
+    let path = match config::config_path() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return;
+        }
+    };
+
+    if !path.exists() {
+        println!("No configuration file found. Nothing to clear.");
+        return;
+    }
+
+    println!("Config file: {}", path.display());
+    let answer = prompt("Remove configuration? [y/N]: ");
+
+    if !matches!(answer.to_lowercase().as_str(), "y" | "yes") {
+        println!("Cancelled.");
+        return;
+    }
+
+    match config::remove_config() {
+        Ok(true) => println!("Configuration removed."),
+        Ok(false) => println!("No configuration file found. Nothing to clear."),
+        Err(e) => eprintln!("Failed to remove configuration: {e}"),
     }
 }
 
